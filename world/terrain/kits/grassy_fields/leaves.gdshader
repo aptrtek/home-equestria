@@ -74,7 +74,9 @@ void vertex() {
 	// Spring: the tree's leaf growth and blossom today; this card's share of both.
 	vec4 spring = season_local.x > 0.001 ? vegetation_spring_tree(autumn_tree, blossom_tree) : vec4(1.0, 0.0, 0.0, 1.0);
 	bool in_spring = vegetation_spring_active(spring);
-	float flower = in_spring ? vegetation_spring_flower(spring, fract(card_hash * 16.0)) : 0.0;
+	// The card's place in the crown (not its hash): neighbouring cards flower and go over together.
+	float crown_place = vegetation_crown_place(world_m, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz));
+	float flower = in_spring ? vegetation_spring_flower(spring, crown_place) : 0.0;
 	// Every card of the crown is there and they grow together; a card is at most a sixth larger
 	// or smaller than its neighbours while it grows.
 	float card_size = 1.0;
@@ -109,7 +111,9 @@ void vertex() {
 	// Spring: a card is whole (no leaf eaten away in patches) and there as soon as its tree buds.
 	if (in_spring) { leaf_kept = card_size > 0.001 ? 1.0 : 0.0; leaf_amount = 1.0; }
 	card_vary = (fract(card_hash * 7.31) - 0.5) * 0.3;
-	blossom_card = LOOK_SPRING > 0.0 ? 0.0 : vegetation_blossom_on(fract(card_hash * 16.0));
+	// In flower the crown is one ramp, a shade deeper low and lighter at the top, not card by card.
+	if (in_spring && flower > 0.0) card_vary = (crown_place - 0.5) * 0.3;
+	blossom_card = vegetation_spring_on() ? 0.0 : vegetation_blossom_on(fract(card_hash * 16.0));
 	// Multiply_4/5 -> AppendVector_0 -> ViewToInstance -> Normalize ->
 	// BillboardSize -> InstanceToWorld. Keep instance scale in the displacement.
 	vec2 corner = vec2(UV.x * 2.0 - 1.0, 1.0 - UV.y * 2.0);
@@ -119,7 +123,7 @@ void vertex() {
 	vec3 card_offset = (mat3(MODEL_MATRIX) * facing_local * billboard_size_cm
 		+ source_world_normal * inflate_cm) * billboard_scale * 0.01;
 	// Spring: blossom trees fill out, their cards grow up to a fifth at the blossom peak.
-	if (LOOK_SPRING <= 0.0) card_offset *= 1.0 + 0.2 * season_blossom * blossom_tree;
+	if (!vegetation_spring_on()) card_offset *= 1.0 + 0.2 * season_blossom * blossom_tree;
 	if (twig_card > 0.5) card_offset *= mix(twig_scale, 1.0, leaf_kept > 0.5 ? leaf_amount : 0.0);
 	// Spring: the card grows from a bud to its full size about its own middle.
 	else if (in_spring) card_offset *= card_size;
@@ -138,12 +142,14 @@ void vertex() {
 }
 
 void fragment() {
+	// Everything that needs screen derivatives (the mask's implicit mip, the twig derivatives) is
+	// taken first, outside any branch and before any discard, so it is defined on every Vulkan
+	// driver (AMD report 2026-11-12). Same values as before wherever they were defined.
+	float mask = texture(opacity_mask, UV).r;
+	vec2 tdx = dFdx(twig_uv);
+	vec2 tdy = dFdy(twig_uv);
 	if (leaf_kept < 0.5 && twig_card < 0.5) { discard; }
-	// Twig derivatives in uniform control flow (twig_card is flat, one value per card).
-	vec2 tdx = vec2(0.0);
-	vec2 tdy = vec2(0.0);
-	if (twig_card > 0.5) { tdx = dFdx(twig_uv); tdy = dFdy(twig_uv); }
-	bool leaf = leaf_kept > 0.5 && texture(opacity_mask, UV).r >= cutoff;
+	bool leaf = leaf_kept > 0.5 && mask >= cutoff;
 	if (leaf && leaf_amount < 0.999) leaf = vegetation_leaf_patch(UV, card_vary + 0.5) < leaf_amount;
 	if (!leaf) {
 		if (twig_card < 0.5) { discard; }
@@ -172,7 +178,8 @@ void fragment() {
 		ALBEDO = vegetation_ground_hue(ALBEDO, local_ground_color, ground_hue_strength * leaf_green);
 		ALBEDO = vegetation_season_tint_tree(ALBEDO, source_green, season_local.x, evergreen, card_vary, autumn_tree);
 		// Spring: young leaves are a light yellow green; a growing share of a flowering tree's cards flower.
-		ALBEDO = vegetation_spring_young(ALBEDO, source_green, season_local.x);
+		// The material's own greenness, not the card's: an underside card stayed dark beside a lit one.
+		ALBEDO = vegetation_spring_young(ALBEDO, leaf_green, season_local.x);
 		ALBEDO = vegetation_blossom(ALBEDO, blossom_card);
 		ALBEDO = vegetation_blossom_tree(ALBEDO, spring_card.x, spring_card.z, card_vary);
 		// The last leaves on a bare tree are dead brown ones.
@@ -182,13 +189,15 @@ void fragment() {
 		highlight = vegetation_blossom(highlight, blossom_card);
 		highlight = vegetation_blossom_tree(highlight, spring_card.x, spring_card.z, card_vary);
 		ALBEDO = season_snow_albedo(ALBEDO, snow);
-		float facing = max(dot(normalize(NORMAL), normalize(VIEW)), 0.0);
+		// Clamped to 1 as well: a dot of two unit vectors can round past 1, and pow() of the
+		// negative base below is undefined (NaN on some drivers).
+		float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 		float fresnel = 0.04 + 0.96 * pow(1.0 - facing, fresnel_exponent);
 		// Native output is SubsurfaceColor (not Emissive). Godot backlighting avoids
 		// screen-space subsurface blur; different lighting model, same source colour.
 		// Snow on the crown is not translucent: it takes the leaf glow away where it lies.
 		BACKLIGHT = (ALBEDO + highlight * fresnel * highlight_strength) * (1.0 - snow);
-		EMISSION = vegetation_spring_light(ALBEDO, spring_card.x, source_green, season_local.x);
+		EMISSION = vegetation_spring_light(ALBEDO, spring_card.x, leaf_green, season_local.x);
 		ROUGHNESS = 1.0;
 	}
 }

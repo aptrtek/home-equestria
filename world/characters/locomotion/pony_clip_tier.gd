@@ -41,6 +41,7 @@ static func enter(pony: Node) -> void:
 	var collision: CollisionShape3D = pony._collision
 	if collision != null:
 		collision.disabled = true
+	reseat_on_entry(pony)
 	# A hand-off back to the solver still under way ends here.
 	pony._hero_blend = 1.0
 	pony._overlap_age = -1.0
@@ -76,6 +77,39 @@ static func enter(pony: Node) -> void:
 	var handoff: String = pony.HANDOFF
 	animation.play(handoff if animation.has_animation(handoff) else pony._baked_name(BAKED_GAITS.STAND))
 	animation.advance(0.0)
+
+
+## Thread fix "sunk" (2026-11-19, docs/THREAD_FIX_SUNK_2026_11_19.md): the terrain has collision
+## only in a window around the camera, which a teleport, a fast flight or a ride moves in one step.
+## The solver's body under a pony left outside it falls until the crowd demotes her, up to a quarter
+## second later (0.29 m and 0.34 m measured, a lying and a sitting pony), and the clip tiers then kept
+## her there: they follow no floor while she rests and only floors within 1.5 hip heights while she
+## walks. On the way into the clip tiers a pony under the terrain heightmap with no floor of any kind
+## under her (a cellar, tunnel or deck keeps its floor) and outside every house is put back on it.
+## One heightmap read per demotion; rays only when she is under it. Rollback: ENTER_RESEAT = false.
+const ENTER_RESEAT := true
+## Interpolation and a lying body on a slope keep a resting root a few centimetres either side.
+const ENTER_RESEAT_GAP := 0.12
+
+static func reseat_on_entry(pony: Node) -> void:
+	if not ENTER_RESEAT or not pony.is_inside_tree() or pony._held or pony.motion_paused: return
+	if not is_instance_valid(WorldTerrain.instance): return
+	var body3d := pony as CharacterBody3D
+	var at := body3d.global_position
+	var ground: float = WorldTerrain.instance.height_at(at)
+	if not is_finite(ground) or at.y > ground - ENTER_RESEAT_GAP: return
+	for home: Node in body3d.get_tree().get_nodes_in_group("house_interiors"):
+		if home.has_method("contains") and bool(home.call("contains", at, true)): return
+	var space := body3d.get_world_3d().direct_space_state
+	var exclude: Array[RID] = [body3d.get_rid()]
+	var above := minf(0.3, ground - at.y - 0.02)
+	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * above, at - Vector3.UP * 0.6, pony.floor_mask, exclude)).is_empty(): return
+	var surface := ground
+	var top := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(at.x, ground + 0.6, at.z), Vector3(at.x, ground - 0.6, at.z), pony.floor_mask, exclude))
+	if not top.is_empty() and not preload("res://world/navigation/roster_placement.gd").building(top.collider): surface = float(top.position.y)
+	body3d.global_position.y = surface
+	body3d.velocity = Vector3.ZERO
+	print("[pony] %s was %.2f m under the ground going onto the clip tier; back on it" % [body3d.name, ground - at.y])
 
 
 ## The solver's last prepared pose as a one-key looping clip in this pony's own library, so
@@ -341,18 +375,28 @@ static func end_overlap(pony: Node) -> void:
 ## band's floor. Each split sits where both neighbouring clips stay inside RATE, so no travelling
 ## clip plays in slow motion (dev 2026-10-31: slow ponies used "the walk animation but
 ## slowmotionified").
+## The baked four-beat walk (Anon 2026-11-30: "the WALK ... needs to be added functionally into the
+## game for when a pony is walking under a certain speed"): every pony asked for less than
+## WALK_EXIT walks, and only one asked for more than WALK_ENTRY trots. The choice follows the asked
+## speed only: a follower's actual speed swings round the line as she catches up, and reading it
+## flicked the gait walk / slow trot every half second (the jitter in company). The walk clip may
+## play up to WALK_RATE_CEIL x its baked 0.3 m/s so the legs keep up with the body.
+const WALK_EXIT := 0.55
+const WALK_ENTRY := 0.65
+const WALK_RATE_CEIL := 2.2
 static func choose_gait(profile: Resource, gait: String, wanted: float, speed: float) -> String:
 	var gallop_ready: bool = wanted >= profile.gallop_entry and speed >= profile.gallop_entry - 0.8
+	var walk_exit: float = WALK_EXIT * profile.body_scale; var walk_entry: float = WALK_ENTRY * profile.body_scale
 	match gait:
 		"gallop":
 			if wanted < profile.gallop_exit or speed < profile.gallop_exit - 0.8:
-				return trot_band(profile, "", speed)
+				return "walk" if wanted > 0.0 and wanted < walk_exit else trot_band(profile, "", speed)
 		"walk":
 			if gallop_ready: return "gallop"
-			if wanted >= profile.trot_entry: return trot_band(profile, "", speed)
+			if wanted >= walk_entry: return trot_band(profile, "", speed)
 		_:
 			if gallop_ready: return "gallop"
-			if wanted > 0.0 and wanted < profile.trot_exit and speed < profile.trot_entry: return "walk"
+			if wanted > 0.0 and wanted < walk_exit: return "walk"
 			return trot_band(profile, gait, speed)
 	return gait
 
@@ -372,6 +416,10 @@ const FAST_MARGIN := 0.07
 
 static func rate_floor(clip_gait: String) -> float:
 	return WALK_RATE_FLOOR if clip_gait == "walk" else RATE.x
+
+
+static func rate_ceiling(clip_gait: String) -> float:
+	return WALK_RATE_CEIL if clip_gait == "walk" else RATE.y
 
 
 ## Which trot clip for `speed`, keeping the current one (`gait`) inside a small margin either side

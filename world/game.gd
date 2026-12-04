@@ -84,8 +84,9 @@ var relationship_runtime: Node
 var picnic_runtime: Node
 var saves:Node
 var life:Node
-var railway:Node
-var rail_network:Node3D
+## Always null: trains were removed 2026-11-30. Kept only because bundled mod packs ship copies of
+## game scripts that still read host.railway (ponyville_overhaul's game_residents.gd).
+var railway:Node = null
 var save_menu:Node
 var settings_menu:Node
 var pause_menu:Node
@@ -150,6 +151,9 @@ func _ready() -> void:
 	if not requested_world.is_empty():context_world_id=requested_world
 	if saves_script.start_fresh:
 		TimeOfDay.day = saves_script.fresh_start_day
+		# A new world reads "Day 1" on its first day whichever way it was started (the title sets
+		# it too; --new-game and any later path come through here). Thread 43714566: "day 35".
+		TimeOfDay.first_day = saves_script.fresh_start_day
 		TimeOfDay.hours = 8.5
 		TimeOfDay.active_seconds = 0.0
 		TimeOfDay.paused = false
@@ -187,17 +191,8 @@ func _ready() -> void:
 	life.name = "LivingWorld"
 	add_child(life)
 	life.setup(self, context_world_id)
-	# dev 2026-09-25: "completely remove the current train tracks running all over the place".
-	# No Railway node: no track, carriages, platforms or ticket menu. Every other user checks
-	# is_instance_valid(railway), so the living world plans walks and saves carry no railway.
-	railway = null
-	# The railway network dev sketched on 2026-09-26 (tools/rail_sketch/, docs/RAILWAYS_2026_09_26.md):
-	# ground-level track, rack sections, tunnels and one timetabled train per line. Separate from
-	# `railway` (the old single Meadowline service, whose save data and pony trips stay switched off).
-	rail_network = preload("res://world/railway/rail_network.gd").new()
-	rail_network.name = "RailNetwork"
-	add_child(rail_network)
-	rail_network.setup(self)
+	# Trains and the railway were removed on 2026-11-30, to be rebuilt from scratch (backup:
+	# archive/railway-removed-20261130/).
 	# Restore stock and seasonal harvests before either service can populate.
 	food_world=preload("res://world/food/food_world.gd").new()
 	food_world.name="FoodWorld";add_child(food_world)
@@ -272,7 +267,7 @@ func _ready() -> void:
 	# anchoring the root left every zone but the spawn pair unloaded in VR (2026-09-18).
 	ZoneManager.setup(zones, player_camera if player_camera != null else player)
 	if player_camera != null:
-		player_camera.far = Quality.get_value("draw_distance", 9000.0)
+		player_camera.far = preload("res://world/terrain/far_landscape.gd").view_distance(Quality)
 	social = preload("res://world/ai/pony_social_groups.gd").new()
 	social.name = "SocialGroups"
 	add_child(social)
@@ -289,7 +284,6 @@ func _ready() -> void:
 		population.setup(self, player_camera)
 		if not resumed.is_empty():saves.restore_residents(resumed)
 		life.bind_population(population)
-		if is_instance_valid(railway): railway.bind_population()
 		var seating := preload("res://world/life/seating.gd").new()
 		seating.name = "Seating"; add_child(seating)
 		var night_rest := preload("res://world/life/night_rest.gd").new()
@@ -523,6 +517,8 @@ func _exit_tree() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and preload("res://world/dev_tools.gd").enabled():
+		# Page Up/Down are a text field's own keys and pass the typing guard: not while typing.
+		if preload("res://world/ui/typing_guard.gd").active(): return
 		if (event as InputEventKey).physical_keycode == KEY_PAGEUP: Settings.cycle("ponies/size", 1)
 		elif (event as InputEventKey).physical_keycode == KEY_PAGEDOWN: Settings.cycle("ponies/size", -1)
 		elif (event as InputEventKey).physical_keycode == KEY_F3 and event.shift_pressed: _debug_magic()

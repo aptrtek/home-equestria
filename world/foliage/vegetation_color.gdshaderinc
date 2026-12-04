@@ -51,7 +51,7 @@ vec3 vegetation_ground_hue(vec3 authored,vec4 ground,float strength) {
 // 0 in jungle/desert/coast keeps leaves green and on the tree), y = snow response (climate R; 0 =
 // no crown snow, D-06). While no leaf tint, leaf drop or snow is active the fetch is skipped.
 vec2 vegetation_season_local(vec2 xz) {
-    if (season_leaf.a<=.001 && season_leaf_drop<=.001 && season_snow_cover<=.001) return vec2(1.0);
+    if (season_leaf.a<=.001 && season_leaf_drop<=.001 && season_snow_cover<=.001 && season_spring<=.0005 && season_blossom<=.001) return vec2(1.0);
     if (season_climate_rect.z<=0.0) return vec2(1.0);
     vec2 uv=clamp((xz-season_climate_rect.xy)/season_climate_rect.zw,vec2(0.0),vec2(1.0));
     vec4 climate=textureLod(season_climate_map,uv,0.0);
@@ -198,15 +198,24 @@ vec3 vegetation_hue(vec3 authored,vec4 ground,float strength) {
 // that left crowns "broken apart with holes in them" (dev 2026-11-10, and the rule of 2026-11-09).
 // Trees stand up to two days apart (their `late` number), so the valley does not move as one.
 // LOOK_SPRING = 0.0 restores the old spring: full crowns the day Winter Wrap Up ends and blossom
-// only on blossom_tree materials, by season_blossom.
+// only on blossom_tree materials, by season_blossom. Callers test vegetation_spring_on(), which also
+// honours the player's "Tree crowns" setting.
 const float LOOK_SPRING = 1.0;
+// Settings > Graphics "Tree crowns" (video/tree_crowns, autoload/settings.gd; AMD report of
+// 2026-11-12): any choice but Standard draws crowns as before 0.3.1, as LOOK_SPRING 0 does, a last
+// resort for a graphics driver we cannot test. Written only by Settings.apply_tree_crowns().
+global uniform bool vegetation_classic_crowns;
+// The 0.3.1 spring crown (growth, flowering share, young leaf) is in use.
+bool vegetation_spring_on() {
+    return LOOK_SPRING > 0.0 && !vegetation_classic_crowns;
+}
 const float SPRING_BLOSSOM_SHARE = .6;
 // x = this tree's leaf growth today (0 bare .. 1 full crown), y = how far its blossom has opened
 // (0 on a tree that does not flower, or not yet), z = its blossom kind 0..1, w = how much of its
 // blossom has fallen (1 = none left).
 // tree = vegetation_autumn_tree(root); own_blossom = the material's blossom_tree.
 vec4 vegetation_spring_tree(vec3 tree,float own_blossom) {
-    if (season_spring<=.0005 || LOOK_SPRING<=0.0 || evergreen) return vec4(1.0,0.0,0.0,1.0);
+    if (season_spring<=.0005 || !vegetation_spring_on() || evergreen) return vec4(1.0,0.0,0.0,1.0);
     float late=tree.x;
     bool flowers=own_blossom>.5 || fract(late*97.13+.37)<SPRING_BLOSSOM_SHARE;
     float off=late*.1;
@@ -224,10 +233,24 @@ bool vegetation_spring_active(vec4 spring) {
 // little ahead of or behind its neighbours. Never spray by spray: a crown half pink sprays and
 // half green ones "looks so dogshit" (dev 2026-11-10); the crown turns as one, as a real cherry
 // does from far off (vegetation_blossom_tree gives the colours on the way).
+// h = the spray's place in the crown (vegetation_crown_place: 0 low/inside .. 1 top), not a
+// per-card random: with a random every card stood at its own point of the ramp and a crown going
+// over was confetti of pink, cream and green cards (Anon 2026-12-01: "the cards don't have a
+// consistent gradient"). Like SpeedTree's season transition value, inherited down the branches,
+// the petals now fall as one sweep up through the crown: the low crown is in leaf first, the top
+// flowers longest, and only a narrow band between them is on the way.
 float vegetation_spring_flower(vec4 spring,float h) {
     if (spring.y<=0.0 || spring.w>=1.0) return 0.0;
     float f=1.0-spring.w;
-    return clamp(f+(h-.5)*.5*f*(1.0-f),0.0,1.0);
+    float keep=mix(.85,.15,clamp(h,0.0,1.0));   // how far the fall has come when this spray goes
+    return smoothstep(keep-.07,keep+.07,f);
+}
+// A card's place in its crown, 0..1, the same on every card near it: height above the root
+// (about 1.5 m .. 9 m at scale 1) with a soft world-space wobble a few metres across, so the
+// sweep through the crown is a gradient with a natural edge and not a ruler line.
+float vegetation_crown_place(vec3 p,vec3 root,float scale) {
+    float up=smoothstep(1.5,9.0,(p.y-root.y)/max(scale,.3));
+    return clamp(up*.75+.25*season_noise(p.xz*.45+vec2(p.y*.3,-p.y*.2)),0.0,1.0);
 }
 // The size of a spray today, as a share of its summer size (0 = nothing on the tree yet): leaf
 // from a bud to full, blossom from a bud to a little fuller than the leaf it will be.
@@ -239,7 +262,7 @@ float vegetation_spring_size(vec4 spring,float flower) {
 // The colour of a blossom kind (vegetation_spring_tree z).
 vec3 vegetation_blossom_kind(float kind) {
     if (kind<.5) return vec3(.90,.47,.62);
-    if (kind<.8) return vec3(.90,.76,.80);
+    if (kind<.8) return vec3(.94,.68,.78);   // was .90,.76,.80: cold grey-white, read as snow (2026-12-01)
     return vec3(.86,.30,.54);
 }
 // Blossom of this kind over a leaf colour (on = 0..1), bright whatever leaf it covers; vary (about
@@ -252,7 +275,7 @@ vec3 vegetation_blossom_tree(vec3 c,float on,float kind,float vary) {
     if (on<=0.0) return c;
     float value=clamp(dot(c,vec3(.2126,.7152,.0722))/.3,.8,1.0)*(1.0+vary*.5);
     vec3 pink=vegetation_blossom_kind(kind)*value;
-    vec3 pale=mix(pink,vec3(.97,.95,.82)*value,.8);
+    vec3 pale=mix(pink,vec3(.97,.95,.82)*value,.45);   // was .8: the band read as white cards
     return on>.5 ? mix(pale,pink,smoothstep(.5,1.0,on)) : mix(c,pale,smoothstep(0.0,.5,on));
 }
 // How young a leaf is today, 0..1 (0 outside spring, on evergreens and where nothing is
@@ -260,7 +283,7 @@ vec3 vegetation_blossom_tree(vec3 c,float on,float kind,float vary) {
 // Any leaf that is at all green counts whole: the blue-green kinds have a low green mask and
 // stayed dark teal beside the yellow-green ones (shots of 2026-11-10).
 float vegetation_spring_fresh(float green,float deciduous) {
-    if (season_spring<=.0005 || LOOK_SPRING<=0.0 || evergreen || deciduous<=.001) return 0.0;
+    if (season_spring<=.0005 || !vegetation_spring_on() || evergreen || deciduous<=.001) return 0.0;
     return (1.0-.85*smoothstep(.88,1.0,season_spring))*smoothstep(0.0,.3,green)*smoothstep(0.0,.25,deciduous);
 }
 // Young leaves: a light yellow green all spring, twice as light as the summer leaf (at 1.3 a
@@ -269,8 +292,9 @@ vec3 vegetation_spring_young(vec3 c,float green,float deciduous) {
     float fresh=vegetation_spring_fresh(green,deciduous);
     if (fresh<=0.0) return c;
     vec3 luma=vec3(.2126,.7152,.0722);
-    vec3 young=vec3(.58,.88,.2);
-    return mix(c,young*min(dot(c,luma)/dot(young,luma)*2.2,1.0),fresh*.92);
+    // A soft fresh green, not lime (2026-12-01; was .58,.88,.2 at up to 2.2x the leaf's light).
+    vec3 young=vec3(.55,.80,.38);
+    return mix(c,young*min(dot(c,luma)/dot(young,luma)*1.8,1.0),fresh*.85);
 }
 // A spring crown's own light (EMISSION) by day: c = its finished colour, on = how much it is in
 // flower. Half of a crown faces away from the sun and is lit by the blue sky alone: there pink

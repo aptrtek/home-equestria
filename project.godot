@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Home: Equestria"
 config/description="Cozy VR life-sim in Equestria."
-config/version="0.3.1-maredev"
+config/version="0.3.2-maredev"
 run/main_scene="res://world/ui/title_screen.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="home-equestria-public"
@@ -26,6 +26,7 @@ driver/enable_input=true
 
 [autoload]
 
+PatchMount="*res://autoload/patch_mount.gd"
 XRToolsUserSettings="*res://addons/godot-xr-tools/user_settings/user_settings.gd"
 XRToolsRumbleManager="*res://addons/godot-xr-tools/rumble/rumble_manager.gd"
 Settings="*res://autoload/settings.gd"
@@ -203,6 +204,10 @@ vegetation_color_rect={
 "value": Vector4(0, 0, 1, 1)
 }
 vegetation_color_enabled={
+"type": "bool",
+"value": false
+}
+vegetation_classic_crowns={
 "type": "bool",
 "value": false
 }

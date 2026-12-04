@@ -109,7 +109,7 @@ static func clock_text(minute: int) -> String:
 ## One journal row as a plain line, from `pony`'s point of view.
 func line_text(row: Dictionary, pony: String, with_day := false) -> String:
 	var when := clock_text(int(row.minute))
-	if with_day: when = "Day %d %s" % [int(row.day) + 1, when]
+	if with_day: when = "Day %d %s" % [_player_day(int(row.day)), when]
 	var place := str(row.place)
 	var at := (" at " + place.replace("_", " ")) if place != "" else ""
 	if str(row.kind) == "say":
@@ -225,16 +225,16 @@ func _cue_words(cue: String, present: Array) -> Array:
 
 # --- Running summary --------------------------------------------------------------------------
 
-const SUMMARY_SYSTEM := """You keep the memory of a pony life game. The player is Anon. Update the private story summary of each pony listed under PONIES with the new events.
-Events are grouped under [Known to: ...]; each pony knows ONLY the events in groups that name her. Never put something into a pony's summary she did not witness or was not told. "You" in an event means each pony it is known to.
-Write one block per listed pony, in this exact layout, plain text, no JSON, no markdown, no preamble:
+const SUMMARY_SYSTEM := """You maintain the memory for a pony life game where the player is Anon. Update the private story summary for every pony under PONIES using the new events.
+Events are grouped under [Known to: ...], and a pony ONLY knows the groups that name her. Never give a pony memories she neither saw nor heard about. "You" in an event refers to the ponies who know about it.
+Output one plain-text block per listed pony in this exact layout, with no JSON, markdown, or intro:
 PONY pony_id
-Anon: how she sees him now, in a few words (if she has met him)
-Encounters: 1-3 sentences on what happened between them
-Notable moments: short list separated by semicolons (promises, secrets, firsts, fights, gifts)
-Others: who else matters to her lately and why, one short sentence
-Future hooks: what she wants or plans next, one short sentence
-Keep each pony under 90 words. Merge her previous summary with the new events; keep what still matters, drop trivia, keep exact names, places and real promises. Drop bets, dares and running jokes once settled, stale for days or repeating without progress; never let one topic dominate."""
+Anon: a few words on how she sees him now (if they have met)
+Encounters: 1-3 sentences on what has happened between them
+Notable moments: a brief list separated by semicolons (promises, secrets, firsts, fights, gifts)
+Others: one short sentence on who else matters to her lately and why
+Future hooks: one short sentence on what she wants or plans next
+Stay under 90 words per pony. Fold the new events into her old summary, keeping what still matters along with exact names, places, and real promises, while cutting trivia. Clear out bets, dares, and running jokes once they are settled, stale for days, or stuck in a loop, and don't let any single topic take over."""
 
 func _covered() -> int:
 	return int(store.summary("through").through)
@@ -290,7 +290,7 @@ func _story_batch(max_ponies: int, max_chars: int) -> Dictionary:
 			continue
 		var group := "[Known to: %s]" % ", ".join(witnesses.map(func(w): return name_of(str(w))))
 		var prefix: Array[String] = []
-		if int(row.day) != day: prefix.append("Day %d" % (int(row.day) + 1))
+		if int(row.day) != day: prefix.append("Day %d" % _player_day(int(row.day)))
 		if group != header or not prefix.is_empty(): prefix.append(group)
 		var at := str(row.place)
 		var key := "%s|%s|%s|%s" % [row.speaker, row.listener, group, at] if kind == "say" else ""
@@ -469,12 +469,12 @@ static func _block_finished(body: Array) -> bool:
 ## NEXT once said "make it happen in this reply or the next" and weak models invented off-screen
 ## events; DONE closes threads (player thread report 2026-10-29). ELSEWHERE picks from the TOWN NOW
 ## line (town_note(), town_talk.gd) instead of inventing town events (thread report 2026-11-03).
-const BRAIN_INSTRUCTION := """DIRECTOR NOTES (required this turn): start your reply with a private <brain>...</brain> block, plain text, at most 60 words, nobody hears it:
-WANT pony_id: what this pony wants right now, apart from Anon, never something Anon turned down (one line per pony present)
-ELSEWHERE: one true thing a pony under TOWN NOW is doing, as town talk in your own words; skip it when none is listed
-NEXT: one likely thing that could happen soon, grounded in who and what is here now; never an event about a pony or thing not present
-DONE: what is settled, dropped, turned down by Anon or no longer matters (optional)
-Setbacks must be fair: foreshadowed or the result of earlier facts. After </brain>, write the normal reply."""
+const BRAIN_INSTRUCTION := """DIRECTOR NOTES (required this turn): start with a private <brain>...</brain> block in plain text, 60 words max, that nobody hears:
+WANT pony_id: one line per pony here on what she wants right now outside of Anon, excluding anything he already turned down.
+ELSEWHERE: one true thing a pony under TOWN NOW is doing, phrased in your own words like town talk. Skip if none are listed.
+NEXT: one likely thing to happen soon based on who and what is here now. Never include an event about an absent pony or object.
+DONE: anything settled, dropped, turned down by Anon, or that no longer matters (optional).
+Any setback must be fair, either foreshadowed or caused by earlier facts. Write your normal reply after </brain>."""
 
 ## Anon turning down what she asked for settles it at once: her wants that share two or more words with
 ## her last line plus his answer close. A want otherwise stays ON YOUR MIND for a day unless a notes
@@ -597,7 +597,7 @@ func take_feelings(text: String, speaker: String) -> String:
 			context.set_relationship(speaker, other, float(r.familiarity) + 0.02, float(r.trust) + amount * 0.03, float(r.preference) + amount * 0.06)
 	return feel.sub(text, "", true).strip_edges()
 
-const FEEL_INSTRUCTION := "If this exchange changed how a speaker feels about ANOTHER PONY present (not Anon), add [feel: pony_id +1] or [feel: pony_id -1] to that speaker's line (+2/-2 for big moments). Most lines need none."
+const FEEL_INSTRUCTION := "If this exchange changes how a speaker feels about ANOTHER PONY here (excluding Anon), add [feel: pony_id +1] or [feel: pony_id -1] to her line, or +2/-2 for big moments. Most lines won't need one."
 
 func record_usage(kind: String, usage: Dictionary) -> void:
 	if not is_open() or usage.is_empty(): return
@@ -608,3 +608,11 @@ func record_usage(kind: String, usage: Dictionary) -> void:
 	var output := int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
 	var now := _now()
 	store.add_usage(kind, input, output, now.day, now.minute, cached)
+
+
+## "Day N" as the player reads it (1 on this world's first day, time_of_day.gd first_day) for a
+## calendar day; Anon 2026-12-03: new worlds showed "Day 35".
+static func _player_day(calendar_day: int) -> int:
+	var tree := Engine.get_main_loop() as SceneTree
+	var clock: Node = tree.root.get_node_or_null("TimeOfDay") if tree != null else null
+	return int(clock.call("day_number", calendar_day)) if clock != null else calendar_day + 1

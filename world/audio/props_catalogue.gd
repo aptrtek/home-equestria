@@ -109,13 +109,11 @@ const SIZZLE := [preload("res://world/audio/designed/foley/sizzle_loop.res")]
 const SIMMER := [preload("res://world/audio/designed/foley/simmer_loop.res")]
 const FIRE := [preload("res://world/audio/designed/foley/fire_loop.res")]
 const GRILL_START := [preload("res://world/audio/designed/foley/grill_start.res")]
-const WHISTLE := [preload("res://world/audio/designed/foley/train_whistle.res")]
 
 const BITE_CRISP := [preload("res://world/audio/designed/foley/apple_01.res"), preload("res://world/audio/designed/foley/apple_02.res")]
 const BITE_CARROT := [preload("res://world/audio/designed/foley/carrot_01.res"), preload("res://world/audio/designed/foley/carrot_02.res"), preload("res://world/audio/designed/foley/carrot_03.res")]
 const BITE_SOFT := [preload("res://world/audio/designed/foley/chew_01.res"), preload("res://world/audio/designed/foley/chew_02.res"), preload("res://world/audio/designed/foley/chew_03.res")]
 const SIP := [preload("res://world/audio/designed/foley/sip_01.res"), preload("res://world/audio/designed/foley/sip_02.res"), preload("res://world/audio/designed/foley/sip_03.res")]
-const TRAIN_ROLL := [preload("res://world/audio/designed/foley/train_roll_loop.res")]
 
 const MATERIALS := {"wood": WOOD, "metal": METAL, "ceramic": CERAMIC, "glass": GLASS, "soft": SOFT, "cloth": CLOTH, "paper": PAPER}
 
@@ -124,7 +122,6 @@ const EVENTS := {
 	"prop_bite_carrot": {"streams": BITE_CARROT, "volume_db": -23.0, "distance": 3.0, "cooldown": .32, "priority": 2, "concurrency": 2},
 	"prop_bite_soft": {"streams": BITE_SOFT, "volume_db": -26.0, "distance": 3.0, "cooldown": .32, "priority": 2, "concurrency": 2},
 	"prop_sip": {"streams": SIP, "volume_db": -26.0, "distance": 3.0, "cooldown": .45, "priority": 2, "concurrency": 2},
-	"prop_train_roll_loop": {"streams": TRAIN_ROLL, "volume_db": -28.0, "distance": 45.0, "cooldown": .1, "priority": 1, "concurrency": 2, "loop": true, "pitch_min": 1.0, "pitch_max": 1.0},
 	"prop_select": {"streams": SELECT, "volume_db": -29.0, "distance": 2.5, "cooldown": 0.09, "priority": 2, "concurrency": 2},
 	"prop_stow": {"streams": STOW, "volume_db": -21.0, "distance": 4.0, "cooldown": 0.12, "priority": 2, "concurrency": 2},
 	"prop_page": {"streams": PAGE, "volume_db": -21.0, "distance": 3.0, "cooldown": 0.2, "priority": 2, "concurrency": 2},
@@ -159,14 +156,23 @@ const EVENTS := {
 	"prop_balloon_land": {"streams": SOFT, "volume_db": -20.0, "distance": 12.0, "cooldown": 0.8, "priority": 2, "concurrency": 2},
 	"prop_burner": {"streams": STEAM, "volume_db": -28.0, "distance": 12.0, "cooldown": 0.7, "priority": 1, "concurrency": 1},
 	"prop_vent": {"streams": STEAM, "volume_db": -28.0, "distance": 12.0, "cooldown": 0.8, "priority": 1, "concurrency": 1},
-	"prop_train_stop": {"streams": STEAM, "volume_db": -25.0, "distance": 35.0, "cooldown": 2, "priority": 1, "concurrency": 1},
-	"prop_train_departure": {"streams": WHISTLE, "volume_db": -26.0, "distance": 55.0, "cooldown": 5, "priority": 1, "concurrency": 1},
-	"prop_train_door": {"streams": METAL, "volume_db": -29.0, "distance": 12.0, "cooldown": 0.6, "priority": 1, "concurrency": 1},
 	"prop_ui_confirm": {"streams": SELECT, "volume_db": -33.0, "distance": 2.0, "cooldown": 0.1, "priority": 2, "concurrency": 1},
 	"prop_ui_back": {"streams": SWITCH, "volume_db": -34.0, "distance": 2.0, "cooldown": 0.12, "priority": 2, "concurrency": 1},
 	"prop_sizzle_loop": {"streams": SIZZLE, "volume_db": -19.0, "distance": 7.0, "cooldown": .1, "priority": 1, "concurrency": 2, "loop": true, "pitch_min": 1.0, "pitch_max": 1.0},
 	"prop_simmer_loop": {"streams": SIMMER, "volume_db": -20.0, "distance": 7.0, "cooldown": .1, "priority": 1, "concurrency": 2, "loop": true, "pitch_min": 1.0, "pitch_max": 1.0},
 	"prop_burner_loop": {"streams": FIRE, "volume_db": -21.0, "distance": 16.0, "cooldown": .1, "priority": 1, "concurrency": 2, "loop": true, "pitch_min": 1.0, "pitch_max": 1.0},
+	# The player's mailbox (world/letters/courier/player_mailbox.gd): a small tin door and flag, so
+	# the metal recordings pitched up; a letter going in or coming out is the paper ones.
+	"prop_mailbox_open": {"streams": METAL, "volume_db": -25.0, "distance": 8.0, "cooldown": 0.5, "priority": 2, "concurrency": 1, "pitch_min": 1.2, "pitch_max": 1.35},
+	"prop_mailbox_close": {"streams": METAL, "volume_db": -23.0, "distance": 8.0, "cooldown": 0.5, "priority": 2, "concurrency": 1, "pitch_min": 0.95, "pitch_max": 1.08},
+	"prop_mailbox_flag": {"streams": METAL, "volume_db": -28.0, "distance": 6.0, "cooldown": 0.5, "priority": 2, "concurrency": 1, "pitch_min": 1.5, "pitch_max": 1.7},
+	"prop_mailbox_letter": {"streams": PAPER, "volume_db": -22.0, "distance": 5.0, "cooldown": 0.2, "priority": 2, "concurrency": 2},
+	# Applejack's apple wagon (world/mechanics/wagon_wheel/): the wheel giving way (the tree-wood
+	# crack), the body dropping onto its axle (furniture, pitched down), and the spare going on.
+	"prop_wagon_crack": {"streams": TREE, "volume_db": -12.0, "distance": 35.0, "cooldown": 1.0, "priority": 1, "concurrency": 1, "pitch_min": 0.85, "pitch_max": 0.95},
+	"prop_wagon_drop": {"streams": FURNITURE, "volume_db": -12.0, "distance": 35.0, "cooldown": 0.3, "priority": 1, "concurrency": 2, "pitch_min": 0.6, "pitch_max": 0.72},
+	"prop_wagon_fit": {"streams": WOOD, "volume_db": -15.0, "distance": 16.0, "cooldown": 0.15, "priority": 1, "concurrency": 2, "pitch_min": 0.75, "pitch_max": 0.9},
+	"prop_wagon_apple": {"streams": SOFT, "volume_db": -24.0, "distance": 10.0, "cooldown": 0.08, "priority": 3, "concurrency": 3, "pitch_min": 1.1, "pitch_max": 1.4},
 }
 
 static func material_for_item(item_id: String) -> String:

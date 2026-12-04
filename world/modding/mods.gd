@@ -7,8 +7,14 @@ extends Node
 ##       Mods.on_node("res://world/characters/locomotion/pony_locomotion.gd", _on_pony)
 ##       Mods.world_ready.connect(func(game: Node) -> void: print(Mods.state("my_mod")))
 ## Mods can also reach anything in the scene tree directly; these are the stable shortcuts.
+## Hooks (API 1, 2026-12-03, docs/MODDING.md): events, filters, an input router, "use" providers and
+## the words owner let a mod add to a game file instead of replacing it (world/modding/hooks.gd).
 
 const LOADER := preload("res://world/modding/mod_loader.gd")
+const HOOKS := preload("res://world/modding/hooks.gd")
+## The hook API number. Raise it only when a hook is added (mod.json "api"; mod_loader.gd HOOK_API
+## must say the same number: the loader cannot preload this script without a cycle).
+const API := 1
 const GAME_SCRIPT := "res://world/game.gd"
 const SHUTDOWN := preload("res://world/shutdown_waits.gd")
 
@@ -25,6 +31,13 @@ signal player_ready(player: Node)
 
 var game: Node
 var _watchers: Array = []   # [matcher: Variant, callback: Callable]
+## True once a watcher can match a node without a script ("group:", "class:" or a Callable).
+var _watch_plain := false
+var _hooks: HOOKS = HOOKS.new()
+
+
+func _init() -> void:
+	_hooks.host = self
 
 
 func _ready() -> void:
@@ -54,6 +67,8 @@ func _start(mod: Dictionary) -> void:
 	add_child(node)
 
 func _stop(id: String) -> void:
+	# Hooks first: a mod can register without an entry node of its own name (2026-12-03).
+	_hooks.remove_mod(id)
 	var node := get_node_or_null(NodePath(id))
 	if node == null: return
 	remove_child(node)
@@ -72,7 +87,8 @@ func packs() -> Array: return LOADER.packs.duplicate(true)
 ## Every mod pack seen this launch in mount order, in a stable shape for mod managers and the Mods
 ## screen (world/modding/mod_loader.gd pack_rows()): {file, ids, title, author, version, bundled,
 ## default_on, enabled, mounted, switched_on, switchable, held, superseded_by, reason, warning, overrides,
-## patches, patch_of, patched_by, update, update_url, game_version, error, covered}. `file` is what switch() takes;
+## patches, patch_of, patched_by, update, update_url, game_version, error, covered, hooked (game files taken
+## back from the pack's whole copies, 2026-12-03)}. `file` is what switch() takes;
 ## bundled mods are "bundled/<file>".
 func pack_rows() -> Array[Dictionary]: return LOADER.pack_rows()
 
@@ -88,6 +104,7 @@ func is_active(id: String) -> bool:
 ## "group:<name>", "class:<Godot class>", or a Callable(node) -> bool.
 func on_node(matcher: Variant, callback: Callable) -> void:
 	_watchers.append([matcher, callback])
+	if matcher is Callable or str(matcher).begins_with("group:") or str(matcher).begins_with("class:"): _watch_plain = true
 	for node: Node in get_tree().root.find_children("*", "", true, false):
 		if node.is_node_ready() and matches(node, matcher): callback.call(node)
 
@@ -101,6 +118,50 @@ static func matches(node: Node, matcher: Variant) -> bool:
 		if script.resource_path == text: return true
 		script = script.get_base_script()
 	return false
+
+## The "api" number mod `id` declares in its mod.json (0 when it declares none or is unknown).
+func api_of(id: String) -> int:
+	for mod: Dictionary in LOADER.mods:
+		if mod.id == id: return int(mod.get("api", 0))
+	return 0
+
+## Events (API 1). `callback.callv(args)` for each, in registration order; return values are ignored.
+## Names are "<area>.<what>": voice.line_started [actor, speaker, text], interact.picked_up [pony],
+## interact.used [mod_id, ctx].
+func on_event(mod_id: String, name: String, callback: Callable) -> void: _hooks.on_event(mod_id, name, callback)
+func off_event(name: String, callback: Callable) -> void: _hooks.off_event(name, callback)
+func emit_event(name: String, args: Array = []) -> void: _hooks.emit_event(name, args)
+
+## Filters (API 1): `callback(value, context) -> value`, in ascending priority; the last one has the
+## final say. A result of another type is refused and the previous value kept.
+func add_filter(mod_id: String, name: String, callback: Callable, priority := 0) -> void: _hooks.add_filter(mod_id, name, callback, priority)
+func remove_filter(name: String, callback: Callable) -> void: _hooks.remove_filter(name, callback)
+func filter(name: String, value: Variant, context: Dictionary = {}) -> Variant: return _hooks.filter(name, value, context)
+
+## Input router (API 1): claim a desktop key or mouse button press instead of catching it in
+## _unhandled_input. `input`: an InputMap action, "key:E" (physical key), "mouse:left|right|middle".
+## `callback(event) -> bool` (true = taken). Claims are asked in descending priority.
+func claim_input(mod_id: String, input: String, callback: Callable, priority := 0, reason := "") -> void: _hooks.claim_input(mod_id, input, callback, priority, reason)
+func release_input(mod_id: String, input: String) -> void: _hooks.release_input(mod_id, input)
+## True when a claim took the event; the caller calls set_input_as_handled().
+func route_input(event: InputEvent) -> bool: return _hooks.route_input(event)
+
+## "Use" providers (API 1): `provider(ctx) -> bool`, asked in descending priority when the player
+## uses what is in view (E or left click, player/interactor.gd _interact()). ctx: player, origin,
+## direction, reach, distance, hit, hit_point, held, tree.
+func add_use_provider(mod_id: String, provider: Callable, priority := 0) -> void: _hooks.add_use_provider(mod_id, provider, priority)
+func remove_use_provider(provider: Callable) -> void: _hooks.remove_use_provider(provider)
+func use_in_view(ctx: Dictionary) -> bool: return _hooks.use_in_view(ctx)
+
+## Words owner (API 1): while `owner` holds the words, the voice HUD hides its caption and 3D words
+## (voice_hud.gd words_owner, group "voice_huds"). False when another owner holds them.
+func claim_words(mod_id: String, owner: Object, reason := "") -> bool: return _hooks.claim_words(mod_id, owner, reason)
+func release_words(mod_id: String, owner: Object) -> void: _hooks.release_words(mod_id, owner)
+
+## Keys nothing else handled (the game's own keys never get here: autoloads get _unhandled_input
+## last). Old packs keep their own _unhandled_input; the router does not touch them.
+func _unhandled_input(event: InputEvent) -> void:
+	if route_input(event): get_viewport().set_input_as_handled()
 
 ## This mod's section of the world save (a Dictionary kept with the world; empty before a world
 ## is loaded). Change it in place, then call save_changed().
@@ -131,6 +192,10 @@ func _on_node_added(node: Node) -> void:
 		var game_ready := _on_game_ready.bind(node)
 		if not node.ready.is_connected(game_ready): node.ready.connect(game_ready, CONNECT_ONE_SHOT)
 	if _watchers.is_empty(): return
+	# Script-path watchers can only match a node that has a script, and a script is set before a
+	# node enters the tree. Most nodes the game adds have none (meshes, shapes, labels), and each
+	# used to get a bound callable and a ready connection here (audit 2026-11-20).
+	if not _watch_plain and node.get_script() == null: return
 	var check := _check_watchers.bind(node)
 	if not node.ready.is_connected(check): node.ready.connect(check, CONNECT_ONE_SHOT)
 

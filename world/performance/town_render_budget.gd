@@ -21,6 +21,7 @@ extends Node
 ##   cards, MultiMeshes, skinned meshes and anything with a short draw distance keep their own.
 
 const HOUSE := preload("res://world/buildings/house_interior.gd")
+const INTERIOR_OCCLUDER := preload("res://world/buildings/interior_occluder.gd")
 const SMALL_CASTER := 1.6
 ## Anything lower than this casts a sliver at most.
 const FLAT_CASTER := 0.4
@@ -250,7 +251,7 @@ func _merge_tree_shadows() -> void:
 		arrays[Mesh.ARRAY_TEX_UV] = group.uv; arrays[Mesh.ARRAY_TEX_UV2] = group.uv2; arrays[Mesh.ARRAY_INDEX] = group.i
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(0, _tree_shadow_material(group.material))
+		mesh.surface_set_material(0, tree_shadow_only(_tree_shadow_material(group.material)))
 		var shadow := MeshInstance3D.new()
 		shadow.name = "TreeShadow_%d_%d" % [key[0], key[1]]
 		shadow.mesh = mesh
@@ -279,6 +280,48 @@ static func _append_tree(into: Dictionary, arrays: Array, xf: Transform3D, tree_
 	into.v = v; into.n = n; into.uv = uv; into.uv2 = uv2; into.i = index
 
 ## Leaves need the per-vertex tree scale; any other material (trunks) casts as it is.
+## Shadow-only leaf fragment (Anon 2026-11-30: 26 fps at the plaza, ~25 ms GPU in these meshes): the
+## merged trees only ever draw into shadow maps, where the leaf's colour, season tint, snow and
+## lighting are thrown away; only its cut-out matters. Same cut-out tests as leaves.gdshader.
+const TREE_SHADOW_FRAGMENT := """void fragment() {
+	float mask = texture(opacity_mask, UV).r;
+	vec2 tdx = dFdx(twig_uv);
+	vec2 tdy = dFdy(twig_uv);
+	if (leaf_kept < 0.5 && twig_card < 0.5) { discard; }
+	bool leaf = leaf_kept > 0.5 && mask >= cutoff;
+	if (leaf && leaf_amount < 0.999) leaf = vegetation_leaf_patch(UV, card_vary + 0.5) < leaf_amount;
+	if (!leaf) {
+		if (twig_card < 0.5) { discard; }
+		if (vegetation_twig(twig_uv, tdx, tdy, twig_card - 1.0, 0.25).a < 0.5) { discard; }
+	}
+}
+"""
+static var _shadow_only_shaders := {}
+
+## The material with its fragment cut to TREE_SHADOW_FRAGMENT, or the material itself when its shader
+## has no fragment() to replace (then nothing changes).
+static func tree_shadow_only(material: Material) -> Material:
+	var shader_material := material as ShaderMaterial
+	if shader_material == null or shader_material.shader == null: return material
+	var original: Shader = shader_material.shader
+	if not _shadow_only_shaders.has(original):
+		var code := original.code
+		var at := code.find("void fragment()")
+		if at < 0 or not code.contains("opacity_mask") or not code.contains("vegetation_twig("): return material
+		var depth := 0; var end := -1; var opened := false
+		for i in range(at, code.length()):
+			if code[i] == "{": depth += 1; opened = true
+			elif code[i] == "}":
+				depth -= 1
+				if opened and depth == 0: end = i + 1; break
+		if end < 0: return material
+		var variant := Shader.new()
+		variant.code = code.substr(0, at) + TREE_SHADOW_FRAGMENT + code.substr(end)
+		_shadow_only_shaders[original] = variant
+	var copy := shader_material.duplicate() as ShaderMaterial
+	copy.shader = _shadow_only_shaders[original]
+	return copy
+
 static func _tree_shadow_material(material: Material) -> Material:
 	var shader_material := material as ShaderMaterial
 	if shader_material == null or shader_material.shader == null or not shader_material.shader.code.contains(TREE_SHADOW_CARD[0]):
@@ -344,6 +387,9 @@ func _queue_visible_lods() -> void:
 			if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES or not (RenderingServer.mesh_get_surface(mesh.get_rid(), s).get("lods", []) as Array).is_empty():
 				usable = false; break
 			var arrays := mesh.surface_get_arrays(s)
+			# Empty under the headless renderer (no vertex data kept): nothing to build LODs from.
+			if arrays.size() < Mesh.ARRAY_MAX:
+				usable = false; break
 			triangles += ((arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() if arrays[Mesh.ARRAY_INDEX] != null else (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
 			surfaces.append(arrays); materials.append(mesh.surface_get_material(s)); names.append(mesh.surface_get_name(s))
 		if not usable or triangles < VISIBLE_LOD_MIN_TRIANGLES: continue
@@ -950,6 +996,9 @@ func _process(delta: float) -> void:
 		_set_door_shadows(_door_home, false)
 		_set_door_shadows(home, true)
 		_door_home = home
+		# Lane card 2026-11-21: occluder walls just outside the room's own walls while the camera is
+		# inside it (world/buildings/interior_occluder.gd, off unless its ENABLED is true).
+		INTERIOR_OCCLUDER.show_for(home)
 	var inside: OccluderInstance3D = _by_house.get(home)
 	if inside == _hidden: return
 	if is_instance_valid(_hidden): _hidden.visible = true
